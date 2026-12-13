@@ -172,6 +172,7 @@ public class Activator implements BundleActivator, SynchronousBundleListener, Ob
 
     @Override
     public Object create(String path) throws IllegalAccessException, InstantiationException, IOException, ClassNotFoundException {
+        validatePath(path);
         Class<?> clazz = serviceCache.get(path);
         if (clazz == null) {
             StringBuffer warnings = new StringBuffer();
@@ -223,6 +224,27 @@ public class Activator implements BundleActivator, SynchronousBundleListener, Ob
 
     private void debug(Object msg) {
         LOG.debug(msg.toString());
+    }
+
+    /**
+     * Service paths are built from a FactoryFinder directory and a key, so a
+     * relative ".." segment or a backslash can only come from a key that tries
+     * to escape the FactoryFinder configured directory.
+     *
+     * @see <a href="https://www.cve.org/CVERecord?id=CVE-2026-33227">CVE-2026-33227</a>
+     */
+    static void validatePath(String path) throws InstantiationException {
+        if (path == null) {
+            throw new InstantiationException("Provided key may not be null");
+        }
+        if (path.indexOf('\\') >= 0) {
+            throw new InstantiationException("Provided key may not contain path separators");
+        }
+        for (String segment : path.split("/")) {
+            if ("..".equals(segment)) {
+                throw new InstantiationException("Provided key escapes the FactoryFinder configured directory");
+            }
+        }
     }
 
     private Properties loadProperties(URL resource) throws IOException {
