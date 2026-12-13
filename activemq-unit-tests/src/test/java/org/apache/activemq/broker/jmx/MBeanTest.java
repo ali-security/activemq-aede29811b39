@@ -21,6 +21,7 @@ import static org.junit.Assert.fail;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.lang.reflect.Field;
 import java.net.URI;
 import java.net.URL;
 import java.util.ArrayList;
@@ -57,8 +58,10 @@ import org.apache.activemq.ActiveMQPrefetchPolicy;
 import org.apache.activemq.ActiveMQSession;
 import org.apache.activemq.BlobMessage;
 import org.apache.activemq.EmbeddedBrokerTestSupport;
+import org.apache.activemq.broker.BrokerRegistry;
 import org.apache.activemq.broker.BrokerService;
 import org.apache.activemq.broker.region.BaseDestination;
+import org.apache.activemq.broker.region.RegionBroker;
 import org.apache.activemq.broker.region.policy.PolicyEntry;
 import org.apache.activemq.broker.region.policy.PolicyMap;
 import org.apache.activemq.broker.region.policy.SharedDeadLetterStrategy;
@@ -1882,6 +1885,36 @@ public class MBeanTest extends EmbeddedBrokerTestSupport {
             assertEquals("URI can't contain more than 5 nested composite URIs", e.getMessage());
         }
 
+    }
+
+    // Test to verify sending a message through the Destination MBean uses the
+    // broker's vm connector URI and a broker name can't inject vm:// URI options
+    public void testSendTextMessageBrokerNameNotInjectedIntoVmUri() throws Exception {
+        ObjectName brokerName = assertRegisteredObjectName(domain + ":type=Broker,brokerName=localhost");
+        BrokerViewMBean brokerView = MBeanServerInvocationHandler.newProxyInstance(mbeanServer, brokerName, BrokerViewMBean.class, true);
+        brokerView.addQueue(getDestinationString());
+
+        ObjectName queueViewMBeanName = assertRegisteredObjectName(domain + ":type=Broker,brokerName=localhost,destinationType=Queue,destinationName=" + getDestinationString());
+        QueueViewMBean queue = MBeanServerInvocationHandler.newProxyInstance(mbeanServer, queueViewMBeanName, QueueViewMBean.class, true);
+        assertEquals(0, queue.getQueueSize());
+
+        // Simulate a crafted broker name that bypassed the BrokerService validation
+        // and carries vm:// transport options (e.g. a remote xbean brokerConfig)
+        RegionBroker regionBroker = (RegionBroker) broker.getRegionBroker();
+        Field brokerNameField = RegionBroker.class.getDeclaredField("brokerName");
+        brokerNameField.setAccessible(true);
+        Object originalName = brokerNameField.get(regionBroker);
+        brokerNameField.set(regionBroker, "injected?broker.persistent=false&broker.useJmx=false");
+        try {
+            queue.sendTextMessage("message 1");
+        } finally {
+            brokerNameField.set(regionBroker, originalName);
+        }
+
+        // the message must be sent to this broker and not to a broker created
+        // from the injected vm:// URI
+        assertEquals(1, queue.getQueueSize());
+        assertNull(BrokerRegistry.getInstance().lookup("injected"));
     }
 
 }
